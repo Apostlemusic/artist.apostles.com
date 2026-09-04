@@ -72,6 +72,14 @@ export const artistApi = {
     const res = await apiClient.post("/api/artist/resetPassword", data)
     return res.data
   },
+  async refreshToken(refreshToken?: string): Promise<any> {
+    const res = await apiClient.post("/api/artist/refreshToken", refreshToken ? { refreshToken } : {})
+    return res.data
+  },
+  async logout(): Promise<any> {
+    const res = await apiClient.post("/api/artist/logout", {}, { _skipAuthRefresh: true } as any)
+    return res.data
+  },
   async isVerified(email: string): Promise<any> {
     const res = await apiClient.get(`/api/artist/isVerified`, { params: { email } })
     return res.data

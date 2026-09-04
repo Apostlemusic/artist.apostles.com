@@ -4,6 +4,8 @@ import Link from "next/link"
 import { useForm } from "react-hook-form"
 import { artistApi } from "@/lib/api/artist"
 import type { VerifyOtpData } from "@/lib/types"
+import { apiErrorMessage } from "@/lib/api-client"
+import { AUTH_KEYS, saveSession } from "@/lib/auth"
 import { useToast } from "@/hooks/use-toast"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
@@ -21,7 +23,7 @@ export default function VerifyOtpPage() {
   // Read saved email from localStorage
   useEffect(() => {
     try {
-      const email = typeof window !== "undefined" ? window.localStorage.getItem("apostles_email") : null
+      const email = typeof window !== "undefined" ? window.localStorage.getItem(AUTH_KEYS.email) : null
       setSavedEmail(email)
     } catch {
       setSavedEmail(null)
@@ -37,21 +39,19 @@ export default function VerifyOtpPage() {
         return
       }
       const res = await artistApi.verifyOtp({ email, otp: data.otp } as VerifyOtpData)
-      try {
-        const sixDaysMs = 6 * 24 * 60 * 60 * 1000
-        const payload = { exp: Date.now() + sixDaysMs, email }
-        window.localStorage.setItem("apostles_auth", JSON.stringify(payload))
-        if (res?.accessToken) window.localStorage.setItem("apostles_access_token", String(res.accessToken))
-        if (res?.refreshToken) window.localStorage.setItem("apostles_refresh_token", String(res.refreshToken))
-        const artistId = (res?.artist && (res.artist.id || res.artist._id)) || undefined
-        const artistName = (res?.artist && res.artist.name) || undefined
-        if (artistId) window.localStorage.setItem("apostles_artist_id", String(artistId))
-        if (artistName) window.localStorage.setItem("apostles_artist_name", String(artistName))
-      } catch {}
-      toast({ title: "Verified", description: res.message || "OTP verified" })
-      router.push("/dashboard")
+      toast({ title: "Verified", description: res?.message || "OTP verified" })
+
+      if (res?.accessToken) {
+        // The server signs the artist in on successful verification.
+        saveSession(res, email)
+        router.replace("/dashboard")
+      } else {
+        // Older server builds return no tokens here; sending the user to the
+        // dashboard without credentials would just produce a wall of 401s.
+        router.replace("/auth/login")
+      }
     } catch (e) {
-      toast({ title: "Error", description: "Verification failed", variant: "destructive" })
+      toast({ title: "Verification failed", description: apiErrorMessage(e, "Verification failed"), variant: "destructive" })
     } finally {
       setLoading(false)
     }
@@ -61,9 +61,9 @@ export default function VerifyOtpPage() {
     setLoading(true)
     try {
       const res = await artistApi.resendOtp({ email })
-      toast({ title: "OTP Sent", description: res.otp ? `New OTP: ${res.otp}` : "New OTP sent" })
+      toast({ title: "OTP sent", description: res?.message || "A new code has been sent to your email." })
     } catch (e) {
-      toast({ title: "Error", description: "Resend failed", variant: "destructive" })
+      toast({ title: "Resend failed", description: apiErrorMessage(e, "Resend failed"), variant: "destructive" })
     } finally {
       setLoading(false)
     }
@@ -84,7 +84,7 @@ export default function VerifyOtpPage() {
           </div> */}
           <div className="space-y-2">
             <Label htmlFor="otp">OTP</Label>
-            <Input id="otp" placeholder="1234" {...register("otp", { required: true })} />
+            <Input id="otp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="123456" {...register("otp", { required: true })} />
           </div>
           <Button type="submit" className="w-full bg-primary" disabled={loading}>
             {loading ? "Verifying..." : "Verify"}

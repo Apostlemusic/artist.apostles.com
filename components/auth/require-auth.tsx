@@ -1,46 +1,73 @@
 'use client'
 
 import * as React from 'react'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
+import { artistApi } from '@/lib/api/artist'
+import { AUTH_KEYS, clearSession, getAuth, getRefreshToken, isAccessTokenExpired } from '@/lib/auth'
 
 type Props = {
   children: React.ReactNode
 }
 
 /**
- * Client-side auth guard using localStorage.
- * Expects localStorage item `apostles_auth` with shape: { exp: number, [optional fields] }
- * If missing or expired (older than 6 days), redirects to /auth/login.
+ * Client-side auth guard.
+ *
+ * The session window is derived from the JWT itself (see lib/auth), so this no
+ * longer waves through users whose tokens expired hours ago. If the access
+ * token is stale but a refresh token remains, it refreshes once before deciding
+ * - otherwise a user returning after an hour would be bounced to login even
+ * though their 7-day refresh token is still good.
  */
 export function RequireAuth({ children }: Props) {
   const router = useRouter()
+  const pathname = usePathname()
   const [allowed, setAllowed] = React.useState<boolean | null>(null)
 
   React.useEffect(() => {
-    try {
-      const raw = typeof window !== 'undefined' ? window.localStorage.getItem('apostles_auth') : null
-      if (!raw) {
-        setAllowed(false)
+    let cancelled = false
+
+    const check = async () => {
+      const auth = getAuth()
+      if (!auth) {
+        clearSession()
+        if (!cancelled) setAllowed(false)
         return
       }
-      const parsed = JSON.parse(raw) as { exp?: number }
-      const exp = parsed?.exp ?? 0
-      const now = Date.now()
-      if (!exp || now > exp) {
-        // Expired -> clean up and block
-        window.localStorage.removeItem('apostles_auth')
-        setAllowed(false)
-        return
+
+      if (isAccessTokenExpired()) {
+        const refresh = getRefreshToken()
+        if (!refresh) {
+          clearSession()
+          if (!cancelled) setAllowed(false)
+          return
+        }
+        try {
+          const res = await artistApi.refreshToken(refresh)
+          if (res?.accessToken) {
+            window.localStorage.setItem(AUTH_KEYS.accessToken, String(res.accessToken))
+            if (res.refreshToken) {
+              window.localStorage.setItem(AUTH_KEYS.refreshToken, String(res.refreshToken))
+            }
+          } else {
+            clearSession()
+            if (!cancelled) setAllowed(false)
+            return
+          }
+        } catch {
+          clearSession()
+          if (!cancelled) setAllowed(false)
+          return
+        }
       }
-      setAllowed(true)
-    } catch {
-      // Corrupt value -> remove and block
-      if (typeof window !== 'undefined') {
-        window.localStorage.removeItem('apostles_auth')
-      }
-      setAllowed(false)
+
+      if (!cancelled) setAllowed(true)
     }
-  }, [])
+
+    check()
+    return () => {
+      cancelled = true
+    }
+  }, [pathname])
 
   React.useEffect(() => {
     if (allowed === false) {
@@ -49,12 +76,9 @@ export function RequireAuth({ children }: Props) {
     }
   }, [allowed, router])
 
-  if (allowed === null) {
-    // Initial mount or checking -> show nothing to avoid flicker
-    return null
-  }
-
-  if (allowed === false) {
+  if (allowed === null || allowed === false) {
+    // Checking, or already redirecting - render nothing to avoid a flash of
+    // protected content.
     return null
   }
 

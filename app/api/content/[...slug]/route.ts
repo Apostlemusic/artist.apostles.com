@@ -5,7 +5,31 @@ function json(body: any, init?: ResponseInit) {
   return NextResponse.json(body, init)
 }
 
+/**
+ * These routes are an in-memory mock used for local development only.
+ *
+ * They are reachable at the same paths the real API is proxied to, and App
+ * Router filesystem routes take precedence over next.config rewrites. So if
+ * NEXT_PUBLIC_API_URL is ever missing in a deployed environment, the app would
+ * silently authenticate against this mock - issuing fake tokens backed by state
+ * that resets on every cold start, which looks exactly like "login succeeds,
+ * then instantly logged out". Failing loudly is far easier to diagnose.
+ */
+const MOCK_API_ENABLED = process.env.ENABLE_MOCK_API === "true"
+
+function mockDisabled() {
+  return NextResponse.json(
+    {
+      success: false,
+      message:
+        "Mock API is disabled. Set NEXT_PUBLIC_API_URL to the real API, or set ENABLE_MOCK_API=true to use the local mock.",
+    },
+    { status: 501 },
+  )
+}
+
 export async function GET(request: Request, { params }: { params: { slug: string[] } }) {
+  if (!MOCK_API_ENABLED) return mockDisabled()
   const slug = params.slug || []
 
   if (slug[0] === "categories" && !slug[1]) {
